@@ -29,8 +29,8 @@ export type Venue = {
   address: string;
   postal_code: string | null;
   city: string;
-  lat: number;
-  lng: number;
+  lat: number | null;
+  lng: number | null;
   area_id: string | null;
   area?: Pick<Area, "name" | "slug"> | null;
   website: string | null;
@@ -143,8 +143,8 @@ export type Restaurant = {
   address: string;
   postal_code: string | null;
   city: string;
-  lat: number;
-  lng: number;
+  lat: number | null;
+  lng: number | null;
   area_id: string | null;
   venue_id: string | null;
   rating: number;

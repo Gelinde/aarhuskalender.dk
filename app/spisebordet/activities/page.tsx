@@ -12,6 +12,16 @@ const VIEWS = [
   { status: "expired", label: "Udløbet", href: "/spisebordet/activities?status=expired" },
 ] as const;
 
+function draftCreatedNote(count: number, from: string | undefined, skipped: number) {
+  const drafts = `${count} ${count === 1 ? "kladde" : "kladder"}`;
+  const source = from === "prompts" ? "ud fra beskrivelserne" : "fra linket";
+  const missed =
+    skipped > 0
+      ? ` ${skipped} ${skipped === 1 ? "beskrivelse" : "beskrivelser"} kunne ikke oprettes.`
+      : "";
+  return `Oprettede ${drafts} ${source}.${missed} Tilføj billede og gennemgå teksten før du udgiver.`;
+}
+
 export const maxDuration = 300;
 
 export default async function AdminActivitiesPage({
@@ -20,17 +30,23 @@ export default async function AdminActivitiesPage({
   searchParams: Promise<{
     scan?: string | string[];
     created?: string | string[];
+    skipped?: string | string[];
+    from?: string | string[];
     status?: string | string[];
   }>;
 }) {
   const params = await searchParams;
   const scanValue = Array.isArray(params.scan) ? params.scan[0] : params.scan;
   const createdValue = Array.isArray(params.created) ? params.created[0] : params.created;
+  const skippedValue = Array.isArray(params.skipped) ? params.skipped[0] : params.skipped;
+  const fromValue = Array.isArray(params.from) ? params.from[0] : params.from;
   const statusValue = Array.isArray(params.status) ? params.status[0] : params.status;
   const view =
     statusValue === "draft" || statusValue === "expired" ? statusValue : "published";
   const scanCount = Number(scanValue);
   const createdCount = Number(createdValue);
+  const skippedCount = Number(skippedValue);
+  const skipped = Number.isFinite(skippedCount) && skippedCount > 0 ? skippedCount : 0;
   const [activities, venues] = await Promise.all([listActivities(view), listVenues()]);
 
   return (
@@ -74,8 +90,7 @@ export default async function AdminActivitiesPage({
       </nav>
       {view === "draft" && Number.isFinite(createdCount) && createdCount > 0 ? (
         <p className="mb-6 rounded-2xl bg-white px-5 py-4">
-          Oprettede {createdCount} {createdCount === 1 ? "kladde" : "kladder"} fra linket. Tilføj
-          billede og gennemgå teksten før du udgiver.
+          {draftCreatedNote(createdCount, fromValue, skipped)}
         </p>
       ) : null}
       {view === "draft" && Number.isFinite(scanCount) && scanCount > 0 ? (

@@ -1,9 +1,17 @@
 import { google } from "@ai-sdk/google";
-import { generateText, isStepCount } from "ai";
+import { createGateway, generateText, isStepCount } from "ai";
 import { z } from "zod";
 import type { ActivityKind } from "@/lib/types";
 
 const MODEL = "google/gemini-3.8-flash";
+
+function gatewayModel() {
+  const apiKey = process.env.VERCEL_AI_GATEWAY || process.env.AI_GATEWAY_API_KEY;
+  if (!apiKey) {
+    throw new Error("VERCEL_AI_GATEWAY mangler");
+  }
+  return createGateway({ apiKey })(MODEL);
+}
 const MAX_ACTIVITIES = 3;
 const MAX_DATES = 40;
 
@@ -137,7 +145,7 @@ function existingLines(existing: ExistingActivity[]) {
 
 async function runGemini(instructions: string, prompt: string) {
   const { text } = await generateText({
-    model: MODEL,
+    model: gatewayModel(),
     tools: {
       google_search: google.tools.googleSearch({}),
       url_context: google.tools.urlContext({}),

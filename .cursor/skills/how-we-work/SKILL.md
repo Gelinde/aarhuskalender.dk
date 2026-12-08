@@ -2,15 +2,17 @@
 name: how-we-work
 description: >-
   Default working conventions for aarhuskalender.dk. Use on every task in this
-  project, including Next.js App Router work, Vercel, Supabase, Tailwind CSS,
+  project, including Next.js App Router work, Vercel, Neon Postgres, Tailwind CSS,
   env vars, folder structure, and writing or reviewing code.
 ---
 
 # How we work
 
-We use Next.js on Vercel with Supabase. We use the app router.
+We use Next.js on Vercel with Neon Postgres. We use the app router.
 
-All env vars required for the DB are in our .env.local file.
+Auth is Neon managed Better Auth. Admin login still checks `ADMIN_EMAIL`.
+
+All env vars required for the DB are in our .env.local file (`DATABASE_URL`). Auth also needs `NEON_AUTH_BASE_URL` and `NEON_AUTH_COOKIE_SECRET`. Newsletter links need `NEWSLETTER_TOKEN_SECRET`. Calendar checks use `VERCEL_AI_GATEWAY` (Vercel AI Gateway). Cover uploads use `WORDPRESS_URL`, `WORDPRESS_USERNAME`, and `WORDPRESS_APPLICATION_PASSWORD`.
 
 We use Tailwind css.
 

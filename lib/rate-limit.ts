@@ -13,7 +13,8 @@ async function clientId(bucket: string) {
   return `${bucket}:${ip}`;
 }
 
-function take(id: string, limit: number, windowMs: number) {
+function take(id: string, limit: number, windowMs: number, cost = 1) {
+  const amount = Math.max(1, Math.floor(cost));
   const now = Date.now();
   if (buckets.size > 4000) {
     for (const [key, entry] of buckets) {
@@ -23,20 +24,26 @@ function take(id: string, limit: number, windowMs: number) {
 
   const current = buckets.get(id);
   if (!current || current.resetAt <= now) {
-    buckets.set(id, { count: 1, resetAt: now + windowMs });
+    if (amount > limit) return false;
+    buckets.set(id, { count: amount, resetAt: now + windowMs });
     return true;
   }
-  if (current.count >= limit) return false;
-  current.count += 1;
+  if (current.count + amount > limit) return false;
+  current.count += amount;
   return true;
 }
 
-export async function rateLimitOk(bucket: string, limit: number, windowMs: number) {
-  return take(await clientId(bucket), limit, windowMs);
+export async function rateLimitOk(bucket: string, limit: number, windowMs: number, cost = 1) {
+  return take(await clientId(bucket), limit, windowMs, cost);
 }
 
-export async function assertRateLimit(bucket: string, limit: number, windowMs: number) {
-  if (!(await rateLimitOk(bucket, limit, windowMs))) {
+export async function assertRateLimit(
+  bucket: string,
+  limit: number,
+  windowMs: number,
+  cost = 1,
+) {
+  if (!(await rateLimitOk(bucket, limit, windowMs, cost))) {
     throw new Error("For mange forsøg. Vent et øjeblik.");
   }
 }

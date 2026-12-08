@@ -1,14 +1,14 @@
 import "server-only";
 
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { supabaseServiceRoleKey } from "@/lib/supabase/env";
-
 const TTL_MS = 60 * 60 * 1000;
 
 type Payload = { e: string; exp: number; u: 0 | 1 };
 
 function secret() {
-  return process.env.NEWSLETTER_TOKEN_SECRET || supabaseServiceRoleKey();
+  const value = process.env.NEWSLETTER_TOKEN_SECRET;
+  if (!value) throw new Error("Missing NEWSLETTER_TOKEN_SECRET");
+  return value;
 }
 
 function sign(payload: string) {

@@ -1,3 +1,4 @@
+import { finiteCoord } from "@/lib/coords";
 import { parseHttpUrl } from "@/lib/http-url";
 import { KIND_HUBS } from "@/lib/public/hubs";
 import { absoluteUrl, mediaUrl, siteUrl } from "@/lib/public/site";
@@ -26,9 +27,9 @@ function venueLocation(
   venue: PublicActivityDetail["venue"] | PublicActivityDetail["places"][number]["venue"] | null,
   meetingPoint?: string | null,
 ) {
-  const lat = venue ? Number(venue.lat) : NaN;
-  const lng = venue ? Number(venue.lng) : NaN;
-  const hasGeo = Number.isFinite(lat) && Number.isFinite(lng);
+  const lat = finiteCoord(venue?.lat);
+  const lng = finiteCoord(venue?.lng);
+  const hasGeo = lat != null && lng != null;
 
   return compact({
     "@type": "Place",

@@ -4,23 +4,15 @@
   --background: #f8f7f3;
   --foreground: #5c5c5c;
   --heading: #000000;
-  --page-frame: 0.5rem;
   --section-space: 10rem;
   --element-gap: 1rem;
   --header-height: 4.25rem;
   --header-offset: var(--header-height);
 }
 
-@media (min-width: 640px) {
-  :root {
-    --page-frame: 1rem;
-  }
-}
-
 @media (min-width: 1536px) {
   :root {
     --header-height: 4.75rem;
-    --header-offset: calc(var(--page-frame) + var(--header-height));
   }
 }
 
@@ -103,6 +95,26 @@
 }
 
 @layer components {
+  .site-header::before,
+  .site-header::after {
+    content: "";
+    position: absolute;
+    bottom: -1.5rem;
+    width: 1.5rem;
+    height: calc(1.5rem + 1px);
+    pointer-events: none;
+  }
+
+  .site-header::before {
+    left: 0;
+    background: radial-gradient(circle at 100% 100%, transparent 1.5rem, #eb4e28 1.5rem);
+  }
+
+  .site-header::after {
+    right: 0;
+    background: radial-gradient(circle at 0 100%, transparent 1.5rem, #eb4e28 1.5rem);
+  }
+
   .btn {
     @apply inline-flex cursor-pointer items-center justify-center rounded-xl bg-[#ffd634] px-6 py-3 text-sm font-semibold uppercase tracking-wide text-zinc-950 no-underline transition-colors hover:bg-[#e8b800];
   }

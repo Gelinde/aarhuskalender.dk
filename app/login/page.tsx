@@ -3,7 +3,7 @@ import { redirect } from "next/navigation";
 import LoginForm from "@/components/admin/LoginForm";
 import { ADMIN_PATH, isAdminPath } from "@/lib/admin/path";
 import { isAdminEmail } from "@/lib/auth/email";
-import { createAuthClient } from "@/lib/supabase/server";
+import { authConfigured, getAuth } from "@/lib/auth/server";
 
 export const metadata: Metadata = {
   title: "Log ind",
@@ -22,13 +22,13 @@ export default async function LoginPage({
 }: {
   searchParams: Promise<{ next?: string | string[] }>;
 }) {
-  const supabase = await createAuthClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-
-  if (user && isAdminEmail(user.email)) redirect(ADMIN_PATH);
-  if (user) await supabase.auth.signOut();
+  if (authConfigured()) {
+    const auth = getAuth();
+    const { data } = await auth.getSession();
+    const email = data?.user?.email;
+    if (email && isAdminEmail(email)) redirect(ADMIN_PATH);
+    if (email) await auth.signOut();
+  }
 
   const params = await searchParams;
   const nextValue = Array.isArray(params.next) ? params.next[0] : params.next;

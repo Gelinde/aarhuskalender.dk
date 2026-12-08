@@ -1,9 +1,9 @@
 "use client";
 
 import { AnimatePresence, motion } from "framer-motion";
-import { Check, ChevronDown, FileJson, Link2, PenLine, Sparkles, X } from "lucide-react";
+import { Check, ChevronDown, FileJson, Link2, PenLine, Plus, Sparkles, X } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type Ref } from "react";
 import { useFormStatus } from "react-dom";
 import JsonImportModal from "@/components/admin/JsonImportModal";
 import { rankVenueMatches } from "@/lib/admin/venue-tags";
@@ -45,10 +45,10 @@ function Overlay({ onClose }: { onClose: () => void }) {
   );
 }
 
-function Submit({ label }: { label: string }) {
+function Submit({ label, disabled = false }: { label: string; disabled?: boolean }) {
   const { pending } = useFormStatus();
   return (
-    <button type="submit" className="btn" disabled={pending}>
+    <button type="submit" className="btn" disabled={pending || disabled}>
       {pending ? "Opretter…" : label}
     </button>
   );
@@ -176,6 +176,105 @@ function VenuePicker({ venues }: { venues: Venue[] }) {
   );
 }
 
+const MAX_PROMPTS = 10;
+
+type PromptRow = { id: number; text: string };
+
+function PromptFields({
+  rows,
+  inputRef,
+  onChange,
+  onAdd,
+  onRemove,
+  onPasteBlocks,
+}: {
+  rows: PromptRow[];
+  inputRef: Ref<HTMLTextAreaElement>;
+  onChange: (id: number, text: string) => void;
+  onAdd: () => void;
+  onRemove: (id: number) => void;
+  onPasteBlocks: (index: number, blocks: string[]) => void;
+}) {
+  const { pending } = useFormStatus();
+  const multiple = rows.length > 1;
+  const previousCount = useRef(rows.length);
+
+  useEffect(() => {
+    if (rows.length === previousCount.current + 1) {
+      const last = rows[rows.length - 1];
+      document.getElementById(`ai-prompt-${last.id}`)?.focus();
+    }
+    previousCount.current = rows.length;
+  }, [rows]);
+
+  return (
+    <div>
+      <span className="mb-1.5 block text-sm font-medium">
+        {multiple ? "Beskrivelser" : "Beskrivelse"}
+      </span>
+      <span className="mb-3 block text-sm">
+        Hver beskrivelse bliver sin egen kladde, op til 10. Indsæt flere med en tom linje imellem.
+      </span>
+      <div className="flex flex-col gap-3">
+        {rows.map((row, index) => (
+          <div key={row.id} className="flex items-start gap-2">
+            <textarea
+              ref={index === 0 ? inputRef : undefined}
+              id={`ai-prompt-${row.id}`}
+              name="prompt"
+              value={row.text}
+              required={rows.length === 1}
+              rows={multiple ? 3 : 4}
+              maxLength={2000}
+              disabled={pending}
+              placeholder={
+                index === 0
+                  ? 'Fx opret "Spil shuffleboard på en af byens barer"'
+                  : "Beskriv den næste aktivitet"
+              }
+              aria-label={multiple ? `Beskrivelse ${index + 1}` : "Beskrivelse"}
+              className={`admin-input min-w-0 flex-1 resize-y ${multiple ? "min-h-20" : "min-h-28"}`}
+              onChange={(event) => onChange(row.id, event.target.value)}
+              onPaste={(event) => {
+                const blocks = event.clipboardData
+                  .getData("text")
+                  .split(/\n\s*\n/)
+                  .map((part) => part.trim())
+                  .filter(Boolean);
+                if (blocks.length < 2) return;
+                event.preventDefault();
+                onPasteBlocks(index, blocks);
+              }}
+            />
+            {multiple ? (
+              <button
+                type="button"
+                className="inline-flex size-10 shrink-0 items-center justify-center rounded-xl hover:bg-black/5"
+                aria-label={`Fjern beskrivelse ${index + 1}`}
+                disabled={pending}
+                onClick={() => onRemove(row.id)}
+              >
+                <X className="size-4" aria-hidden />
+              </button>
+            ) : null}
+          </div>
+        ))}
+        {rows.length < MAX_PROMPTS ? (
+          <button
+            type="button"
+            className="inline-flex items-center gap-2 self-start text-sm underline disabled:opacity-50"
+            disabled={pending}
+            onClick={onAdd}
+          >
+            <Plus className="size-4" aria-hidden />
+            Tilføj beskrivelse
+          </button>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
 export default function CreateMenu({
   label,
   manualHref,
@@ -205,9 +304,12 @@ export default function CreateMenu({
   const [urlOpen, setUrlOpen] = useState(false);
   const [promptOpen, setPromptOpen] = useState(false);
   const [jsonOpen, setJsonOpen] = useState(false);
+  const [promptRows, setPromptRows] = useState<PromptRow[]>([{ id: 1, text: "" }]);
   const menuRef = useRef<HTMLDivElement>(null);
   const urlInputRef = useRef<HTMLInputElement>(null);
   const promptInputRef = useRef<HTMLTextAreaElement>(null);
+  const promptRowId = useRef(1);
+  const promptCount = promptRows.reduce((count, row) => count + (row.text.trim() ? 1 : 0), 0);
   const urlTitleId = useId();
   const promptTitleId = useId();
   const hasPromptFlow = Boolean(promptAction);
@@ -241,6 +343,42 @@ export default function CreateMenu({
     if (promptOpen) promptInputRef.current?.focus();
   }, [promptOpen]);
 
+  function openPrompts() {
+    promptRowId.current = 1;
+    setPromptRows([{ id: 1, text: "" }]);
+    setMenuOpen(false);
+    setPromptOpen(true);
+  }
+
+  function updatePromptRow(id: number, text: string) {
+    setPromptRows((current) => current.map((row) => (row.id === id ? { ...row, text } : row)));
+  }
+
+  function addPromptRow() {
+    if (promptRows.length >= MAX_PROMPTS) return;
+    promptRowId.current += 1;
+    const id = promptRowId.current;
+    setPromptRows((current) => [...current, { id, text: "" }]);
+  }
+
+  function removePromptRow(id: number) {
+    setPromptRows((current) => {
+      const next = current.filter((row) => row.id !== id);
+      return next.length > 0 ? next : current;
+    });
+  }
+
+  function pastePromptBlocks(index: number, blocks: string[]) {
+    const head = promptRows.slice(0, index);
+    const room = MAX_PROMPTS - head.length;
+    const added = blocks.slice(0, room).map((text) => {
+      promptRowId.current += 1;
+      return { id: promptRowId.current, text: text.slice(0, 2000) };
+    });
+    if (added.length === 0) return;
+    setPromptRows([...head, ...added]);
+  }
+
   return (
     <>
       <div ref={menuRef} className="relative">
@@ -269,10 +407,7 @@ export default function CreateMenu({
                   type="button"
                   role="menuitem"
                   className="flex w-full items-center gap-2 rounded-xl px-3 py-2.5 text-left text-sm hover:bg-black/5"
-                  onClick={() => {
-                    setMenuOpen(false);
-                    setPromptOpen(true);
-                  }}
+                  onClick={openPrompts}
                 >
                   <Sparkles className="size-4" aria-hidden />
                   Opret med AI
@@ -396,23 +531,25 @@ export default function CreateMenu({
               </div>
               <div className="min-h-0 flex-1 overflow-y-auto">
                 <div className="flex flex-col gap-4 pb-4">
-                  <label className="block">
-                    <span className="mb-1.5 block text-sm font-medium">Beskrivelse</span>
-                    <textarea
-                      ref={promptInputRef}
-                      name="prompt"
-                      required
-                      rows={4}
-                      maxLength={2000}
-                      placeholder='Fx opret "Spil shuffleboard på en af byens barer"'
-                      className="admin-input min-h-28 resize-y"
-                    />
-                  </label>
+                  <PromptFields
+                    rows={promptRows}
+                    inputRef={promptInputRef}
+                    onChange={updatePromptRow}
+                    onAdd={addPromptRow}
+                    onRemove={removePromptRow}
+                    onPasteBlocks={pastePromptBlocks}
+                  />
                   <VenuePicker venues={venues} />
+                  {promptCount > 1 ? (
+                    <span className="block text-sm">Stederne knyttes til alle kladderne.</span>
+                  ) : null}
                 </div>
               </div>
               <div className="shrink-0 pt-4">
-                <Submit label="Opret kladde" />
+                <Submit
+                  label={promptCount > 1 ? `Opret ${promptCount} kladder` : "Opret kladde"}
+                  disabled={promptCount === 0}
+                />
               </div>
             </motion.div>
           </form>

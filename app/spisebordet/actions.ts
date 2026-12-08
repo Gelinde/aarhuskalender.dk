@@ -19,7 +19,6 @@ import {
   getVenue,
   listActivityCategoryIds,
   listActivityVenues,
-  listAreas,
   listCategories,
   listVenueActivitySummaries,
   listVenueSources,
@@ -37,14 +36,13 @@ import {
   fillActivityWithAi,
   refreshProgramDatesWithAi,
 } from "@/lib/admin/venue-scan";
-import { geocodeAddress, geocodeAddressIfChanged, resolveAreaId } from "@/lib/admin/geocode";
 import { fromDatetimeLocal } from "@/lib/datetime";
 import { optionalHttpUrl, parseHttpUrl, requireHttpsUrl } from "@/lib/http-url";
 import { categoryPageGaps, stringifySeoSections, takeSeoSections } from "@/lib/public/category-copy";
 import { KIND_HUBS } from "@/lib/public/hubs";
-import { assertRateLimit } from "@/lib/rate-limit";
+import { assertRateLimit, rateLimitOk } from "@/lib/rate-limit";
 import { RESERVED_PUBLIC_SLUGS, slugify } from "@/lib/slug";
-import { createAdminClient } from "@/lib/supabase/admin";
+import { createAdminClient } from "@/lib/db/admin";
 import { ACTIVITY_KINDS, WEEKDAYS, type ActivityKind, type Category, type PublishStatus, type SubmissionStatus } from "@/lib/types";
 
 function text(formData: FormData, key: string) {
@@ -84,8 +82,17 @@ function coverImageUrl(value: string, required: boolean) {
   return requireHttpsUrl(value, "Cover-billede skal være et https-link");
 }
 
-async function assertAiRateLimit() {
-  await assertRateLimit("admin-ai", 20, 10 * 60 * 1000);
+async function assertAiRateLimit(cost = 1) {
+  if (cost <= 1) {
+    await assertRateLimit("admin-ai", 20, 10 * 60 * 1000);
+    return;
+  }
+  const ok = await rateLimitOk("admin-ai", 20, 10 * 60 * 1000, cost);
+  if (!ok) {
+    throw new Error(
+      "For mange AI-oprettelser lige nu. Vent et øjeblik, eller opret færre ad gangen.",
+    );
+  }
 }
 
 async function uniqueSlug(
@@ -303,17 +310,11 @@ export async function saveVenue(id: string | null, formData: FormData) {
     throw new Error("Sted mangler navn eller adresse");
   }
 
-  let existing = null;
+  let existing: { lat: number | null; lng: number | null } | null = null;
   if (id) {
-    const { data } = await supabase
-      .from("venues")
-      .select("address, postal_code, city, lat, lng")
-      .eq("id", id)
-      .single();
+    const { data } = await supabase.from("venues").select("lat, lng").eq("id", id).single();
     existing = data;
   }
-  const areas = await listAreas();
-  const geo = await geocodeAddressIfChanged({ address, postal_code, city }, existing);
 
   const payload = {
     name,
@@ -321,9 +322,9 @@ export async function saveVenue(id: string | null, formData: FormData) {
     address,
     postal_code,
     city,
-    lat: geo.lat,
-    lng: geo.lng,
-    area_id: await resolveAreaId(optionalText(formData, "area_id"), geo, areas),
+    lat: existing?.lat ?? null,
+    lng: existing?.lng ?? null,
+    area_id: optionalText(formData, "area_id"),
     website: optionalHttpUrl(optionalText(formData, "website"), "Hjemmeside skal være et http- eller https-link"),
     phone: optionalText(formData, "phone"),
   };
@@ -367,22 +368,16 @@ export async function importVenues(items: Record<string, unknown>[]) {
   if (items.length === 0) throw new Error("JSON-arrayet er tomt");
 
   const supabase = await createAdminClient();
-  const { data: areas, error: areaError } = await supabase.from("areas").select("id, name, slug");
-  if (areaError) throw new Error(areaError.message);
-  const areaList = areas ?? [];
   const taken = new Set<string>();
   const rows = [];
 
   for (const [index, item] of items.entries()) {
-    const values = venueValuesFromObject(item, areaList);
+    const values = venueValuesFromObject(item);
     const name = values.name?.trim() ?? "";
     const address = values.address?.trim() ?? "";
     if (!name || !address) {
       throw new Error(`Sted ${index + 1} mangler navn eller adresse`);
     }
-    const postal_code = values.postal_code?.trim() || null;
-    const city = values.city?.trim() || "Aarhus";
-    const geo = await geocodeAddress({ address, postal_code, city });
 
     rows.push({
       payload: {
@@ -391,9 +386,9 @@ export async function importVenues(items: Record<string, unknown>[]) {
         address,
         postal_code: values.postal_code?.trim() || null,
         city: values.city?.trim() || "Aarhus",
-        lat: geo.lat,
-        lng: geo.lng,
-        area_id: await resolveAreaId(values.area_id?.trim() || null, geo, areaList),
+        lat: null,
+        lng: null,
+        area_id: null,
         website: parseHttpUrl(values.website),
         phone: values.phone?.trim() || null,
       },
@@ -1145,10 +1140,45 @@ export async function createFromUrl(formData: FormData) {
   redirect(`/spisebordet/activities?status=draft&created=${created.length}`);
 }
 
+const MAX_PROMPT_ACTIVITIES = 10;
+
+function promptsFromForm(formData: FormData) {
+  return formData
+    .getAll("prompt")
+    .filter((value): value is string => typeof value === "string")
+    .map((value) => value.trim().slice(0, 2000))
+    .filter((value) => value.length > 0);
+}
+
+async function mapWithConcurrency<T, R>(
+  items: T[],
+  concurrency: number,
+  run: (item: T) => Promise<R>,
+) {
+  const results = new Array<R>(items.length);
+  let next = 0;
+
+  async function worker() {
+    while (next < items.length) {
+      const index = next;
+      next += 1;
+      results[index] = await run(items[index]);
+    }
+  }
+
+  const workers = Math.max(1, Math.min(concurrency, items.length));
+  await Promise.all(Array.from({ length: workers }, () => worker()));
+  return results;
+}
+
 export async function createFromPrompt(formData: FormData) {
-  await assertAiRateLimit();
-  const prompt = text(formData, "prompt");
-  if (!prompt) throw new Error("Skriv hvad aktiviteten skal handle om");
+  const prompts = promptsFromForm(formData);
+  if (prompts.length === 0) throw new Error("Skriv hvad aktiviteten skal handle om");
+  if (prompts.length > MAX_PROMPT_ACTIVITIES) {
+    throw new Error("Højst 10 beskrivelser ad gangen");
+  }
+
+  await assertAiRateLimit(prompts.length);
 
   const venueIds = [...new Set(list(formData, "venue_id"))];
   const [allVenues, categories] = await Promise.all([
@@ -1167,44 +1197,84 @@ export async function createFromPrompt(formData: FormData) {
       },
     ];
   });
+  const venueContext = selected.map((venue) => ({
+    name: venue.name,
+    address: venue.address,
+    tags: venue.tags,
+  }));
+  const places = selected.map((venue) => ({ venue: venue.name }));
 
-  let filled;
-  try {
-    filled = await createActivityFromPromptWithAi({
-      prompt,
-      venues: selected.map((venue) => ({
-        name: venue.name,
-        address: venue.address,
-        tags: venue.tags,
-      })),
-    });
-  } catch (error) {
-    const message = error instanceof Error ? error.message : "Ukendt fejl";
-    throw new Error(`Kunne ikke oprette aktiviteten: ${message}`);
-  }
-
-  const draft = asCreateImport({
-    ...filled,
-    status: "draft",
-    places: selected.map((venue) => ({ venue: venue.name })),
+  const generated = await mapWithConcurrency(prompts, 3, async (prompt) => {
+    try {
+      const value = await createActivityFromPromptWithAi({
+        prompt,
+        venues: venueContext,
+      });
+      return { ok: true as const, value };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Ukendt fejl";
+      return { ok: false as const, error: message };
+    }
   });
-  if (!draft) {
-    throw new Error("AI-svaret manglede titel eller kort tekst. Prøv igen.");
-  }
 
   const categoryId = await activityCategoryResolver(categories);
-  const activityId = await insertActivityFromImport(
-    draft,
-    selected[0]?.id ?? null,
-    new Set(),
-    categoryId,
-  );
+  const taken = new Set<string>();
+  const created: string[] = [];
+  const failures: string[] = [];
+
+  for (const item of generated) {
+    if (!item.ok) {
+      failures.push(item.error);
+      continue;
+    }
+    const draft = asCreateImport({
+      ...item.value,
+      status: "draft",
+      places,
+    });
+    if (!draft) {
+      failures.push("AI-svaret manglede titel eller kort tekst. Prøv igen.");
+      continue;
+    }
+    try {
+      created.push(
+        await insertActivityFromImport(draft, selected[0]?.id ?? null, taken, categoryId),
+      );
+    } catch (error) {
+      failures.push(error instanceof Error ? error.message : "Ukendt fejl");
+    }
+  }
+
+  if (created.length === 0) {
+    const detail = failures[0] ?? "Ukendt fejl";
+    if (prompts.length === 1 && detail.startsWith("AI-svaret manglede")) {
+      throw new Error(detail);
+    }
+    throw new Error(
+      prompts.length === 1
+        ? `Kunne ikke oprette aktiviteten: ${detail}`
+        : `Kunne ikke oprette aktiviteterne: ${detail}`,
+    );
+  }
 
   revalidatePath("/spisebordet");
   revalidatePath("/spisebordet/activities");
   revalidatePath("/spisebordet/venues");
-  revalidatePath(`/spisebordet/activities/${activityId}`);
-  redirect(`/spisebordet/activities/${activityId}`);
+  for (const id of created) {
+    revalidatePath(`/spisebordet/activities/${id}`);
+  }
+
+  if (created.length === 1 && failures.length === 0) {
+    redirect(`/spisebordet/activities/${created[0]}`);
+  }
+
+  const query = new URLSearchParams({
+    status: "draft",
+    created: String(created.length),
+    from: "prompts",
+  });
+  if (failures.length > 0) query.set("skipped", String(failures.length));
+  redirect(`/spisebordet/activities?${query.toString()}`);
 }
 
 function websiteHost(value: string | null | undefined) {
@@ -1231,10 +1301,9 @@ async function findOrCreateVenueFromAi(
   },
 ) {
   const supabase = await createAdminClient();
-  const [{ data: venues, error: venueError }, areas] = await Promise.all([
-    supabase.from("venues").select("id, name, slug, website"),
-    listAreas(),
-  ]);
+  const { data: venues, error: venueError } = await supabase
+    .from("venues")
+    .select("id, name, slug, website");
   if (venueError) throw new Error(venueError.message);
 
   const nameKey = slugify(venue.name);
@@ -1246,27 +1315,18 @@ async function findOrCreateVenueFromAi(
   });
   if (match) return match.id;
 
-  const values = venueValuesFromObject(
-    {
-      name: venue.name,
-      address: venue.address,
-      postal_code: venue.postal_code,
-      city: venue.city || "Aarhus",
-      district: venue.district,
-      website: venue.website || sourceUrl,
-      phone: venue.phone,
-      opening_hours: venue.opening_hours ?? null,
-    },
-    areas,
-  );
+  const values = venueValuesFromObject({
+    name: venue.name,
+    address: venue.address,
+    postal_code: venue.postal_code,
+    city: venue.city || "Aarhus",
+    website: venue.website || sourceUrl,
+    phone: venue.phone,
+    opening_hours: venue.opening_hours ?? null,
+  });
   if (!values.name || !values.address) {
     throw new Error("Kunne ikke finde stedets adresse. Opret stedet manuelt.");
   }
-  const geo = await geocodeAddress({
-    address: values.address,
-    postal_code: values.postal_code || null,
-    city: values.city || "Aarhus",
-  });
 
   const slug = await uniqueSlug("venues", slugify(values.name));
   const { data, error } = await supabase
@@ -1277,9 +1337,9 @@ async function findOrCreateVenueFromAi(
       address: values.address,
       postal_code: values.postal_code || null,
       city: values.city || "Aarhus",
-      lat: geo.lat,
-      lng: geo.lng,
-      area_id: await resolveAreaId(values.area_id || null, geo, areas),
+      lat: null,
+      lng: null,
+      area_id: null,
       website: parseHttpUrl(values.website) || parseHttpUrl(sourceUrl),
       phone: values.phone || null,
     })
@@ -1545,11 +1605,16 @@ export async function saveRestaurant(id: string | null, formData: FormData) {
     throw new Error("Restaurant mangler påkrævede felter");
   }
 
-  let existing = null;
+  let existing: {
+    lat: number | null;
+    lng: number | null;
+    published_at: string | null;
+    slug: string;
+  } | null = null;
   if (id) {
     const { data } = await supabase
       .from("restaurants")
-      .select("address, postal_code, city, lat, lng, published_at, slug")
+      .select("lat, lng, published_at, slug")
       .eq("id", id)
       .single();
     existing = data;
@@ -1560,8 +1625,6 @@ export async function saveRestaurant(id: string | null, formData: FormData) {
     id,
     existing?.published_at ? existing.slug : null,
   );
-  const areas = await listAreas();
-  const geo = await geocodeAddressIfChanged({ address, postal_code, city }, existing);
 
   const payload = {
     name,
@@ -1572,9 +1635,9 @@ export async function saveRestaurant(id: string | null, formData: FormData) {
     address,
     postal_code,
     city,
-    lat: geo.lat,
-    lng: geo.lng,
-    area_id: await resolveAreaId(optionalText(formData, "area_id"), geo, areas),
+    lat: existing?.lat ?? null,
+    lng: existing?.lng ?? null,
+    area_id: optionalText(formData, "area_id"),
     venue_id: optionalText(formData, "venue_id"),
     rating,
     price_amount: number(formData, "price_amount"),

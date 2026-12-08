@@ -2,8 +2,7 @@
 
 import { signPreferenceToken, verifyPreferenceToken } from "@/lib/newsletter-token";
 import { listNewsletterCategories } from "@/lib/public/queries";
-import { createPublicClient } from "@/lib/supabase/public";
-import { createServiceClient } from "@/lib/supabase/service";
+import { createPublicClient, createServiceClient } from "@/lib/db/client";
 import { rateLimitOk } from "@/lib/rate-limit";
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;

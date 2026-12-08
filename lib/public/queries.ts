@@ -1,5 +1,5 @@
 import { cache } from "react";
-import { createPublicClient } from "@/lib/supabase/public";
+import { createPublicClient } from "@/lib/db/client";
 import {
   dateKey,
   formatAddress,
@@ -13,6 +13,7 @@ import {
   nextWeeklyAt,
 } from "@/lib/public/format";
 import type { Event, FeaturedEvent } from "@/lib/events";
+import { finiteCoord } from "@/lib/coords";
 import { heroOrigin, type HeroActivity } from "@/lib/hero";
 import type { Place } from "@/lib/places";
 import type {
@@ -309,9 +310,9 @@ function categoryLabel(activity: PublicActivity) {
 
 function venueCoords(venue: PublicActivity["venue"]) {
   if (!venue) return null;
-  const lat = Number(venue.lat);
-  const lng = Number(venue.lng);
-  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+  const lat = finiteCoord(venue.lat);
+  const lng = finiteCoord(venue.lng);
+  if (lat == null || lng == null) return null;
   return { lat, lng };
 }
 
@@ -373,6 +374,7 @@ export function toEvent(
 
 export function toHero(activity: PublicActivity): HeroActivity {
   const first = activity.places[0]?.venue ?? activity.venue;
+  const coords = first ? venueCoords(first) : null;
   return {
     id: activity.id,
     title: activity.name,
@@ -384,8 +386,8 @@ export function toHero(activity: PublicActivity): HeroActivity {
           : activity.hours.length > 0
             ? "Åbent i ugen"
             : "Kræver booking"),
-    lat: first ? Number(first.lat) : heroOrigin.lat,
-    lng: first ? Number(first.lng) : heroOrigin.lng,
+    lat: coords?.lat ?? heroOrigin.lat,
+    lng: coords?.lng ?? heroOrigin.lng,
   };
 }
 

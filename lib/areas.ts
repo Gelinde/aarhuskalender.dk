@@ -21,36 +21,3 @@ export function matchAreaId(
     null
   );
 }
-
-const AREA_ALIASES: Record<string, string> = {
-  "aarhus c": "Midtbyen",
-  "århus c": "Midtbyen",
-};
-
-function areaLabelCandidates(labels: string[]) {
-  const seen = new Set<string>();
-  const candidates = [];
-  for (const label of labels) {
-    const trimmed = label.trim();
-    if (!trimmed) continue;
-    const alias = AREA_ALIASES[trimmed.toLowerCase()];
-    const stripped = trimmed.replace(/\s+[a-zæøå]$/i, "").trim();
-    for (const value of [trimmed, alias, stripped === trimmed ? null : stripped]) {
-      if (!value || seen.has(value)) continue;
-      seen.add(value);
-      candidates.push(value);
-    }
-  }
-  return candidates;
-}
-
-export function matchAreaFromLabels(
-  labels: string[],
-  areas: Pick<Area, "id" | "name" | "slug">[],
-) {
-  for (const label of areaLabelCandidates(labels)) {
-    const id = matchAreaId(label, areas);
-    if (id) return id;
-  }
-  return null;
-}

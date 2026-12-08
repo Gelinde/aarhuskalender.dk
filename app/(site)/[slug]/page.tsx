@@ -5,6 +5,7 @@ import { Calendar } from "lucide-react";
 import ActivitySidebar from "@/components/ActivitySidebar";
 import ActivityPlaces from "@/components/ActivityPlaces";
 import JsonLd from "@/components/JsonLd";
+import { finiteCoord } from "@/lib/coords";
 import { venueMapPoints } from "@/lib/public/activity-map";
 import { formatAddress, formatEventWhen, formatListingPrice, formatPlaceCount, formatWeeklyWhen } from "@/lib/public/format";
 import { activityJsonLd } from "@/lib/public/json-ld";
@@ -108,24 +109,8 @@ export default async function ActivityPage({ params }: Props) {
                 : (primary?.venue.name ?? activity.venue?.name)
             }
             address={manyPlaces ? null : address}
-            lat={
-              manyPlaces
-                ? null
-                : primary
-                  ? Number(primary.venue.lat)
-                  : activity.venue
-                    ? Number(activity.venue.lat)
-                    : null
-            }
-            lng={
-              manyPlaces
-                ? null
-                : primary
-                  ? Number(primary.venue.lng)
-                  : activity.venue
-                    ? Number(activity.venue.lng)
-                    : null
-            }
+            lat={manyPlaces ? null : finiteCoord((primary?.venue ?? activity.venue)?.lat)}
+            lng={manyPlaces ? null : finiteCoord((primary?.venue ?? activity.venue)?.lng)}
             website={manyPlaces ? null : website}
             ticketUrl={manyPlaces ? null : activity.ticket_url ?? primary?.ticket_url}
             priceLabel={priceLabel}

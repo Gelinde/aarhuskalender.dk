@@ -1,3 +1,4 @@
+import { finiteCoord } from "@/lib/coords";
 import type { FeaturedEvent } from "@/lib/events";
 
 export type ActivityMapItem = {
@@ -59,9 +60,9 @@ export function venueMapPoints(
   const groups = new Map<string, ActivityMapPoint>();
 
   for (const place of places) {
-    const lat = Number(place.lat);
-    const lng = Number(place.lng);
-    if (!Number.isFinite(lat) || !Number.isFinite(lng)) continue;
+    const lat = finiteCoord(place.lat);
+    const lng = finiteCoord(place.lng);
+    if (lat == null || lng == null) continue;
     addPoint(groups, lat, lng, { name: place.name });
   }
 
